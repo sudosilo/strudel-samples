@@ -164,7 +164,7 @@ details[open] summary { border-bottom: 1.5px dashed var(--line); }
   <button class="tbtn stop" id="stopBtn">Stop</button>
 </div>
 
-<div id="board"><div id="grid"></div></div>
+<div id="board"><div id="grid"></div><div id="mtgSealContainer" style="margin-top:24px"></div></div>
 
 <div id="status"><div id="dot"></div><span id="stext">Loading the sample map</span></div>
 
@@ -250,13 +250,43 @@ function ctx() {
   return ac;
 }
 
+/* BLUE PHONE: Android Chrome only lets audio start inside a real tap.
+   Build and wake the audio engine on the tap itself, before any fetch,
+   and play a silent blip so the engine stays unlocked. */
+var unlocked = false;
+function unlockAudio() {
+  var c = ctx();
+  if (c.state !== 'running') { try { c.resume(); } catch (e) {} }
+  if (!unlocked) {
+    try {
+      var b = c.createBuffer(1, 1, 22050);
+      var s = c.createBufferSource();
+      s.buffer = b; s.connect(c.destination); s.start(0);
+    } catch (e) {}
+    if (c.state === 'running') unlocked = true;
+  }
+}
+['pointerdown', 'touchstart', 'touchend', 'mousedown', 'keydown', 'click'].forEach(function (ev) {
+  document.addEventListener(ev, unlockAudio, { capture: true, passive: true });
+});
+document.addEventListener('visibilitychange', function () {
+  if (!document.hidden && ac && ac.state !== 'running') { try { ac.resume(); } catch (e) {} }
+});
+
+function decode(ab) {
+  return new Promise(function (res, rej) {
+    var p = ctx().decodeAudioData(ab, res, rej);
+    if (p && p.then) p.then(res, rej);
+  });
+}
+
 function getBuffer(path) {
   if (buffers[path]) return Promise.resolve(buffers[path]);
   return fetch(path).then(function (r) {
     if (!r.ok) throw new Error('missing ' + path);
     return r.arrayBuffer();
   }).then(function (ab) {
-    return ctx().decodeAudioData(ab);
+    return decode(ab);
   }).then(function (buf) {
     buffers[path] = buf;
     return buf;
@@ -265,6 +295,7 @@ function getBuffer(path) {
 
 function startBuffer(buf, startSec, volume, onEnd) {
   var c = ctx();
+  if (c.state !== 'running') { try { c.resume(); } catch (e) {} }
   var src = c.createBufferSource();
   src.buffer = buf;
   var g = c.createGain();
@@ -288,6 +319,7 @@ function playPad(id) {
   var pad = findPad(id);
   if (!pad) return;
   if (active[id]) { cut(active[id]); delete active[id]; paint(); status('Ready', false); return; }
+  unlockAudio();
   status('Loading ' + pad.name, true);
   getBuffer(pad.path).then(function (buf) {
     var h = startBuffer(buf, pad.startSec, pad.volume, function (hh) {
